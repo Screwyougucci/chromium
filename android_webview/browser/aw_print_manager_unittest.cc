@@ -243,4 +243,79 @@ TEST_F(AwPrintManagerTest, FdIsClosedOnCookieMismatch) {
   EXPECT_EQ(0, read(read_fd.get(), &buf, 1));
 }
 
+}
+TEST_F(AwPrintManagerTest, SubframeCannotTakeOverActivePrintJob) {
+  auto* print_manager = AwPrintManager::FromWebContents(web_contents());
+  ASSERT_TRUE(print_manager);
+
+  auto* main_frame = web_contents()->GetPrimaryMainFrame();
+  ASSERT_TRUE(main_frame);
+  content::RenderFrameHostTester::For(main_frame)
+      ->InitializeRenderFrameIfNeeded();
+
+  auto* subframe =
+      content::RenderFrameHostTester::For(main_frame)->AppendChild("subframe");
+  ASSERT_TRUE(subframe);
+  content::RenderFrameHostTester::For(subframe)
+      ->InitializeRenderFrameIfNeeded();
+
+  int fds[2];
+  ASSERT_EQ(0, pipe2(fds, O_CLOEXEC));
+  base::ScopedFD read_fd(fds[0]);
+  base::ScopedFD write_fd(fds[1]);
+  ASSERT_TRUE(base::SetNonBlocking(read_fd.get()));
+
+  auto settings = std::make_unique<printing::PrintSettings>();
+  base::test::TestFuture<int> print_done_future;
+  print_manager->UpdateParam(std::move(settings), std::move(write_fd),
+                             print_done_future.GetCallback());
+
+  mojo::AssociatedRemote<printing::mojom::PrintManagerHost> main_host;
+  AwPrintManager::BindPrintManagerHost(
+      main_host.BindNewEndpointAndPassDedicatedReceiver(), main_frame);
+  mojo::AssociatedRemote<printing::mojom::PrintManagerHost> subframe_host;
+  AwPrintManager::BindPrintManagerHost(
+      subframe_host.BindNewEndpointAndPassDedicatedReceiver(), subframe);
+
+  // The primary frame can retrieve the cookie for its active print job.
+  base::test::TestFuture<printing::mojom::PrintParamsPtr> main_settings_future;
+  main_host->GetDefaultPrintSettings(main_settings_future.GetCallback());
+  auto main_settings = main_settings_future.Take();
+  ASSERT_TRUE(main_settings);
+  ASSERT_GT(main_settings->document_cookie, 0);
+
+  // A different frame must not be able to retrieve the active job's settings.
+  base::test::TestFuture<printing::mojom::PrintParamsPtr> subframe_settings_future;
+  subframe_host->GetDefaultPrintSettings(
+      subframe_settings_future.GetCallback());
+  auto subframe_settings = subframe_settings_future.Take();
+  EXPECT_FALSE(subframe_settings);
+
+  // Even with the valid cookie, the subframe must not be able to set the page
+  // count or submit a document to the primary frame's app-provided descriptor.
+  subframe_host->DidGetPrintedPagesCount(main_settings->document_cookie, 1);
+
+  auto params = printing::mojom::DidPrintDocumentParams::New();
+  params->document_cookie = main_settings->document_cookie;
+  params->content = printing::mojom::DidPrintContentParams::New();
+
+  const uint8_t subframe_data[] = "subframe-controlled print data";
+  base::MappedReadOnlyRegion mapped_region =
+      base::ReadOnlySharedMemoryRegion::Create(sizeof(subframe_data));
+  ASSERT_TRUE(mapped_region.IsValid());
+  mapped_region.mapping.GetMemoryAsSpan<uint8_t>().copy_from(subframe_data);
+  params->content->metafile_data_region = std::move(mapped_region.region);
+
+  base::test::TestFuture<bool> did_print_future;
+  subframe_host->DidPrintDocument(std::move(params),
+                                  did_print_future.GetCallback());
+  ASSERT_TRUE(did_print_future.Wait());
+  EXPECT_FALSE(did_print_future.Get());
+
+  // Rejection must leave the active job's descriptor open and untouched.
+  char buffer[128];
+  EXPECT_EQ(-1, read(read_fd.get(), buffer, sizeof(buffer)));
+  EXPECT_TRUE(errno == EAGAIN || errno == EWOULDBLOCK);
+  EXPECT_FALSE(print_done_future.IsReady());
+}
 }  // namespace android_webview
