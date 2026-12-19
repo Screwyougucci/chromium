@@ -27,8 +27,10 @@
 #include "content/public/test/test_content_client_initializer.h"
 #include "content/public/test/test_renderer_host.h"
 #include "content/public/test/web_contents_tester.h"
-#include "printing/print_settings.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
+#include "printing/print_settings.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace android_webview {
@@ -247,7 +249,6 @@ TEST_F(AwPrintManagerTest, FdIsClosedOnCookieMismatch) {
   EXPECT_EQ(0, read(read_fd.get(), &buf, 1));
 }
 
-}
 TEST_F(AwPrintManagerTest, SubframeCannotTakeOverActivePrintJob) {
   auto* print_manager = AwPrintManager::FromWebContents(web_contents());
   ASSERT_TRUE(print_manager);
@@ -292,7 +293,8 @@ TEST_F(AwPrintManagerTest, SubframeCannotTakeOverActivePrintJob) {
   ASSERT_GT(main_settings->document_cookie, 0);
 
   // A different frame must not be able to retrieve the active job's settings.
-  base::test::TestFuture<printing::mojom::PrintParamsPtr> subframe_settings_future;
+  base::test::TestFuture<printing::mojom::PrintParamsPtr>
+      subframe_settings_future;
   subframe_host->GetDefaultPrintSettings(
       subframe_settings_future.GetCallback());
   auto subframe_settings = subframe_settings_future.Take();
