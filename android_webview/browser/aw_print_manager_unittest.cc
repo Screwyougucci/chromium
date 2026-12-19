@@ -332,7 +332,7 @@ TEST_F(AwPrintManagerTest, SubframeCannotTakeOverActivePrintJob) {
   EXPECT_TRUE(errno == EAGAIN || errno == EWOULDBLOCK);
   EXPECT_FALSE(print_done_future.IsReady());
 }
-}
+
 TEST_F(AwPrintManagerTest, SubframeCannotChangeActivePrintPageCount) {
   auto* print_manager = AwPrintManager::FromWebContents(web_contents());
   ASSERT_TRUE(print_manager);
