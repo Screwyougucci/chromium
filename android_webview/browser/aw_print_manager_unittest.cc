@@ -270,6 +270,9 @@ TEST_F(AwPrintManagerTest, SubframeCannotTakeOverActivePrintJob) {
   ASSERT_TRUE(base::SetNonBlocking(read_fd.get()));
 
   auto settings = std::make_unique<printing::PrintSettings>();
+  settings->set_dpi(300);
+  settings->SetPrinterPrintableArea(gfx::Size(2400, 3300),
+                                    gfx::Rect(0, 0, 2400, 3300), false);
   base::test::TestFuture<int> print_done_future;
   print_manager->UpdateParam(std::move(settings), std::move(write_fd),
                              print_done_future.GetCallback());
@@ -294,6 +297,10 @@ TEST_F(AwPrintManagerTest, SubframeCannotTakeOverActivePrintJob) {
       subframe_settings_future.GetCallback());
   auto subframe_settings = subframe_settings_future.Take();
   EXPECT_FALSE(subframe_settings);
+  if (subframe_settings) {
+    EXPECT_EQ(subframe_settings->document_cookie,
+              main_settings->document_cookie);
+  }
 
   // Even with the valid cookie, the subframe must not be able to set the page
   // count or submit a document to the primary frame's app-provided descriptor.
