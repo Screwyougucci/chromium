@@ -331,4 +331,67 @@ TEST_F(AwPrintManagerTest, SubframeCannotTakeOverActivePrintJob) {
   EXPECT_TRUE(errno == EAGAIN || errno == EWOULDBLOCK);
   EXPECT_FALSE(print_done_future.IsReady());
 }
+}
+TEST_F(AwPrintManagerTest, SubframeCannotChangeActivePrintPageCount) {
+  auto* print_manager = AwPrintManager::FromWebContents(web_contents());
+  ASSERT_TRUE(print_manager);
+
+  auto* main_frame = web_contents()->GetPrimaryMainFrame();
+  ASSERT_TRUE(main_frame);
+  content::RenderFrameHostTester::For(main_frame)
+      ->InitializeRenderFrameIfNeeded();
+  auto* subframe =
+      content::RenderFrameHostTester::For(main_frame)->AppendChild("subframe");
+  ASSERT_TRUE(subframe);
+  content::RenderFrameHostTester::For(subframe)
+      ->InitializeRenderFrameIfNeeded();
+
+  int fds[2];
+  ASSERT_EQ(0, pipe2(fds, O_CLOEXEC));
+  base::ScopedFD read_fd(fds[0]);
+  base::ScopedFD write_fd(fds[1]);
+
+  auto settings = std::make_unique<printing::PrintSettings>();
+  settings->set_dpi(300);
+  settings->SetPrinterPrintableArea(gfx::Size(2400, 3300),
+                                    gfx::Rect(0, 0, 2400, 3300), false);
+  base::test::TestFuture<int> print_done_future;
+  print_manager->UpdateParam(std::move(settings), std::move(write_fd),
+                             print_done_future.GetCallback());
+
+  mojo::AssociatedRemote<printing::mojom::PrintManagerHost> main_host;
+  AwPrintManager::BindPrintManagerHost(
+      main_host.BindNewEndpointAndPassDedicatedReceiver(), main_frame);
+  mojo::AssociatedRemote<printing::mojom::PrintManagerHost> subframe_host;
+  AwPrintManager::BindPrintManagerHost(
+      subframe_host.BindNewEndpointAndPassDedicatedReceiver(), subframe);
+
+  base::test::TestFuture<printing::mojom::PrintParamsPtr> settings_future;
+  main_host->GetDefaultPrintSettings(settings_future.GetCallback());
+  auto print_params = settings_future.Take();
+  ASSERT_TRUE(print_params);
+
+  // The primary frame reports one rendered page. A different frame must not
+  // be able to replace that count for the same active document cookie.
+  main_host->DidGetPrintedPagesCount(print_params->document_cookie, 1);
+  subframe_host->DidGetPrintedPagesCount(print_params->document_cookie, 99);
+  subframe_host.FlushForTesting();
+
+  auto params = printing::mojom::DidPrintDocumentParams::New();
+  params->document_cookie = print_params->document_cookie;
+  params->content = printing::mojom::DidPrintContentParams::New();
+  const uint8_t primary_frame_data[] = "primary frame print data";
+  base::MappedReadOnlyRegion mapped_region =
+      base::ReadOnlySharedMemoryRegion::Create(sizeof(primary_frame_data));
+  ASSERT_TRUE(mapped_region.IsValid());
+  mapped_region.mapping.GetMemoryAsSpan<uint8_t>().copy_from(primary_frame_data);
+  params->content->metafile_data_region = std::move(mapped_region.region);
+
+  base::test::TestFuture<bool> did_print_future;
+  main_host->DidPrintDocument(std::move(params), did_print_future.GetCallback());
+  ASSERT_TRUE(did_print_future.Wait());
+  EXPECT_TRUE(did_print_future.Get());
+  ASSERT_TRUE(print_done_future.Wait());
+  EXPECT_EQ(1, print_done_future.Get());
+}
 }  // namespace android_webview
