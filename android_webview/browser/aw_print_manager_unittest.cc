@@ -18,8 +18,8 @@
 #include "base/run_loop.h"
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
-#include "base/test/test_future.h"
 #include "base/test/task_environment.h"
+#include "base/test/test_future.h"
 #include "components/printing/common/print.mojom.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_task_environment.h"
@@ -29,9 +29,9 @@
 #include "content/public/test/web_contents_tester.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "printing/print_settings.h"
+#include "testing/gtest/include/gtest/gtest.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
-#include "testing/gtest/include/gtest/gtest.h"
 
 namespace android_webview {
 
