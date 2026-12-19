@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <string>
 #include <utility>
 
 #include "base/files/file_util.h"
@@ -384,7 +385,8 @@ TEST_F(AwPrintManagerTest, SubframeCannotChangeActivePrintPageCount) {
   base::MappedReadOnlyRegion mapped_region =
       base::ReadOnlySharedMemoryRegion::Create(sizeof(primary_frame_data));
   ASSERT_TRUE(mapped_region.IsValid());
-  mapped_region.mapping.GetMemoryAsSpan<uint8_t>().copy_from(primary_frame_data);
+  mapped_region.mapping.GetMemoryAsSpan<uint8_t>().copy_from(
+      primary_frame_data);
   params->content->metafile_data_region = std::move(mapped_region.region);
 
   base::test::TestFuture<bool> did_print_future;
@@ -393,5 +395,15 @@ TEST_F(AwPrintManagerTest, SubframeCannotChangeActivePrintPageCount) {
   EXPECT_TRUE(did_print_future.Get());
   ASSERT_TRUE(print_done_future.Wait());
   EXPECT_EQ(1, print_done_future.Get());
+
+  std::string output;
+  char buffer[128];
+  ssize_t bytes_read;
+  while ((bytes_read = read(read_fd.get(), buffer, sizeof(buffer))) > 0) {
+    output.append(buffer, bytes_read);
+  }
+  EXPECT_EQ(output,
+            std::string(reinterpret_cast<const char*>(primary_frame_data),
+                        sizeof(primary_frame_data)));
 }
 }  // namespace android_webview
